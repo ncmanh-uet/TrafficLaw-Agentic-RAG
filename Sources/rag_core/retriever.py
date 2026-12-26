@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import time
+from threading import RLock
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,13 +69,6 @@ class RetrievedChunk:
 
 
 class TrafficHybridRetriever:
-    """
-    Hybrid retriever combining Qdrant dense vectors (multilingual-e5-base)
-    with an in-process BM25 lexical index. Scores fused via Reciprocal Rank Fusion.
-
-    BM25 row index is aligned to Qdrant point id (JSONL insertion order), which
-    is how the indexer upserted points — so no id-mapping layer is needed.
-    """
 
     def __init__(
         self,
@@ -90,6 +84,7 @@ class TrafficHybridRetriever:
         enable_reranker: bool = False,
         reranker_model: str | None = None,
         rerank_top_n: int = 30,
+        qdrant_timeout: int = 60,
     ):
         self.collection_name = collection_name
         self.embedding_model = embedding_model
@@ -99,30 +94,52 @@ class TrafficHybridRetriever:
         self.enable_reranker = enable_reranker
         self.rerank_top_n = rerank_top_n
         self.reranker_model = reranker_model
+        self._model_lock = RLock()
 
         if qdrant_url:
             logger.info(f"Connecting Qdrant Cloud: {qdrant_url}")
-            self.client = QdrantClient(url=qdrant_url, api_key=qdrant_api_key)
+            self.client = QdrantClient(url=qdrant_url, api_key=qdrant_api_key, timeout=qdrant_timeout)
         else:
             logger.info(f"Connecting Qdrant: {qdrant_host}:{qdrant_port}")
-            self.client = QdrantClient(host=qdrant_host, port=qdrant_port, api_key=qdrant_api_key)
-        self.client.get_collections()  # fail fast if unreachable
+            self.client = QdrantClient(host=qdrant_host, port=qdrant_port, api_key=qdrant_api_key, timeout=qdrant_timeout)
+        try:
+            self.client.get_collections()  # fail fast if unreachable
+            logger.info(f"Loading embedding model: {embedding_model}")
+            self.model = SentenceTransformer(embedding_model)
+            self._query_prefix = _e5_query_prefix(embedding_model)
+            self._reranker = None
+            if enable_reranker:
+                self._ensure_reranker_configured()
+            self._bm25_index: BM25Okapi | None = None
+            self._payloads: list[dict] = []
+            self._dieu_to_ids: dict[tuple[str, int], list[int]] = {}
+            self._build_bm25_corpus()
+        except Exception:
+            try:
+                self.client.close()
+            finally:
+                self.model = None
+                self._reranker = None
+            raise
 
-        logger.info(f"Loading embedding model: {embedding_model}")
-        self.model = SentenceTransformer(embedding_model)
-        self._query_prefix = _e5_query_prefix(embedding_model)
+    @property
+    def is_embedding_loaded(self) -> bool:
+        return self.model is not None
 
-        self._reranker = None
-        if enable_reranker:
-            self._ensure_reranker_configured()
+    def check_collection(self) -> bool:
+        """Lightweight metadata read: no embedding, dense query or model call."""
+        return self.client.get_collection(collection_name=self.collection_name) is not None
 
-        self._bm25_index: BM25Okapi | None = None
-        self._payloads: list[dict] = []
-        
-        self._dieu_to_ids: dict[tuple[str, int], list[int]] = {}
-        self._build_bm25_corpus()
-
-    # --- public API ---------------------------------------------------------
+    def close(self) -> None:
+        """The owning service drains invocations before releasing resources."""
+        try:
+            self.client.close()
+        finally:
+            self.model = None
+            self._reranker = None
+            self._bm25_index = None
+            self._payloads.clear()
+            self._dieu_to_ids.clear()
 
     @_ls_traceable(run_type="retriever", name="TrafficHybridRetriever.get_relevant_chunks")
     def get_relevant_chunks(
@@ -134,13 +151,6 @@ class TrafficHybridRetriever:
         enable_reranker: bool | None = None,
         diagnostics: dict[str, float | int | bool | None] | None = None,
     ) -> list[RetrievedChunk]:
-        """Retrieve the top-k most relevant chunks for a query.
-
-        ``candidate_k`` and ``enable_reranker`` are per-call overrides intended
-        for evaluation. Omitting them preserves the constructor-configured
-        production behaviour. When supplied, ``diagnostics`` is populated with
-        reranker timing and the actual number of fused candidates.
-        """
         if top_k < 1:
             raise ValueError("top_k must be at least 1")
         if candidate_k is not None and candidate_k < 1:
@@ -168,9 +178,10 @@ class TrafficHybridRetriever:
                 "reranker_latency_ms": None,
             })
 
-        query_vector = self.model.encode(
-            self._query_prefix + query, normalize_embeddings=True,
-        ).tolist()
+        with self._model_lock:
+            query_vector = self.model.encode(
+                self._query_prefix + query, normalize_embeddings=True,
+            ).tolist()
         dense_hits = self.client.query_points(
             collection_name=self.collection_name,
             query=query_vector,
@@ -195,9 +206,10 @@ class TrafficHybridRetriever:
             diagnostics["candidate_count"] = len(fused)
 
         if use_reranker and fused:
-            self._ensure_reranker_configured()
             reranker_start = time.perf_counter()
-            fused = self._reranker.rerank(query, fused, top_k=top_k)
+            with self._model_lock:
+                self._ensure_reranker_configured()
+                fused = self._reranker.rerank(query, fused, top_k=top_k)
             if diagnostics is not None:
                 diagnostics["reranker_latency_ms"] = (
                     time.perf_counter() - reranker_start
@@ -224,13 +236,6 @@ class TrafficHybridRetriever:
         khoan: str | int | None = None,
         diem: str | None = None,
     ) -> list[RetrievedChunk]:
-        """Direct metadata lookup — no similarity search.
-
-        Returns every chunk whose (doc_id, dieu [, khoan [, diem]]) matches.
-        Used when the query contains an explicit cross-reference like
-        "điểm h khoản 14 Điều 32" — similarity search often dilutes these
-        pin-point references, so we resolve them structurally instead.
-        """
         try:
             dieu_int = int(dieu)
         except (TypeError, ValueError):
@@ -259,8 +264,6 @@ class TrafficHybridRetriever:
                 RetrievedChunk(id=rid, score=0.0, content=content, metadata=metadata)
             )
         return results
-
-    # --- BM25 corpus --------------------------------------------------------
 
     @staticmethod
     def _tokenize_vi(text: str) -> list[str]:
@@ -320,8 +323,6 @@ class TrafficHybridRetriever:
             f"{time.time() - t0:.2f}s"
         )
 
-    # --- RRF fusion ---------------------------------------------------------
-
     @_ls_traceable(run_type="tool", name="rrf_fuse")
     def _rrf_fuse(
         self, 
@@ -353,13 +354,6 @@ class TrafficHybridRetriever:
             )
         return results
 
-    # --- sibling enrichment ------------------------------------------------
-
-    # Specific phrases that only appear in "completion-clause" chunks —
-    # trừ-điểm-GPLX table or xử-phạt-bổ-sung clause. Must avoid patterns
-    # that also occur in the Điều title (every chunk inherits the title as
-    # a prefix, so e.g. "trừ điểm giấy phép" would match every Điều 6/7
-    # chunk and defeat the priority ranking).
     _SIBLING_PRIORITY_PATTERNS = (
         "còn bị trừ điểm giấy phép",          # opening of the trừ-điểm table
         "bị trừ điểm giấy phép lái xe",       # in-table row: "bị trừ ... N điểm"

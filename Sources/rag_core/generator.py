@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import asyncio
+import inspect
 import os
 import re
 from urllib.parse import urlsplit
@@ -123,10 +125,13 @@ class LegalAnswerGenerator:
         api_key: str | None = None,
         max_tokens: int = 1024,
         reasoning_effort: str | None = None,
+        own_clients: bool = False,
+        request_timeout: float | None = None,
     ):
         self.provider = provider.lower()
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self._owned_client_closers = []
 
         if self.provider == "openai":
             from langchain_openai import ChatOpenAI
@@ -137,11 +142,29 @@ class LegalAnswerGenerator:
                 )
             self.model_name = model or "gpt-4o-mini"
             options = {"model": self.model_name, "api_key": key, "max_tokens": max_tokens}
+            if request_timeout is not None:
+                options["timeout"] = request_timeout
             if self.model_name.startswith("gpt-6-luna") or reasoning_effort is not None:
                 options.update(use_responses_api=True, reasoning_effort=reasoning_effort or "none")
             else:
                 options["temperature"] = temperature
-            self.llm = ChatOpenAI(**options)
+            if own_clients:
+                import openai
+                sync_http = openai.DefaultHttpxClient()
+                self._owned_client_closers.append(sync_http.close)
+                try:
+                    async_http = openai.DefaultAsyncHttpxClient()
+                except Exception:
+                    sync_http.close()
+                    raise
+                options.update(http_client=sync_http, http_async_client=async_http)
+                self._owned_client_closers.append(async_http.aclose)
+            try:
+                self.llm = ChatOpenAI(**options)
+            except Exception:
+                if own_clients:
+                    asyncio.run(self.aclose())
+                raise
         elif self.provider == "google":
             from langchain_google_genai import ChatGoogleGenerativeAI
             key = api_key or os.environ.get("GOOGLE_API_KEY")
@@ -155,7 +178,10 @@ class LegalAnswerGenerator:
                 temperature=temperature,
                 google_api_key=key,
                 max_output_tokens=max_tokens,
+                **({"request_timeout": request_timeout} if request_timeout is not None else {}),
             )
+            if own_clients:
+                self._owned_client_closers.append(self.llm.aclose)
         elif self.provider == "anthropic":
             key = api_key or os.environ.get("ANTHROPIC_API_KEY")
             if not key:
@@ -167,15 +193,46 @@ class LegalAnswerGenerator:
             from langchain_anthropic import ChatAnthropic
 
             self.model_name = model
-            # Use the model's sampling defaults; Claude support for temperature
-            # varies by model. OpenAI reasoning_effort is not forwarded.
-            self.llm = ChatAnthropic(model=model, api_key=key, max_tokens=max_tokens)
+            options = {"model": model, "api_key": key, "max_tokens": max_tokens}
+            if model == "claude-haiku-5-5":
+                # Keep the shared output budget available for the visible answer.
+                options["thinking"] = {"type": "disabled"}
+            if request_timeout is not None:
+                options["timeout"] = request_timeout
+            self.llm = ChatAnthropic(**options)
+            if own_clients:
+                # langchain-anthropic 1.7.2 otherwise caches HTTP transports
+                # globally. Install an owned SDK client so closing one service
+                # cannot close a different service/benchmark's cached transport.
+                import anthropic
+                client = anthropic.Anthropic(**self.llm._client_params)
+                self.llm.__dict__["_client"] = client
+                self._owned_client_closers.append(client.close)
         else:
             raise ValueError(
                 f"Unsupported provider '{provider}'. Use 'openai', 'google', or 'anthropic'."
             )
 
         logger.info(f"LegalAnswerGenerator: {self.provider} / {self.model_name}")
+
+    async def aclose(self) -> None:
+        """Release only clients explicitly owned by the application factory.
+
+        Application calls use synchronous invoke; no async inference client is
+        lazily created for Anthropic. Borrowed benchmark transports stay intact.
+        """
+        closers, self._owned_client_closers = self._owned_client_closers, []
+        failed = False
+        for close in reversed(closers):
+            try:
+                result = close()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                failed = True
+        self.llm = None
+        if failed:
+            raise RuntimeError("Unable to close owned generator clients")
 
     def expand_query(self, query: str) -> str | None:
         """Rewrite a user question as one corpus-oriented retrieval query.
@@ -207,7 +264,15 @@ class LegalAnswerGenerator:
 
     def _invoke(self, messages) -> str:
         kwargs = {"automatic_function_calling": {"disable": True}} if self.provider == "google" else {}
-        response = self.llm.invoke(messages, **kwargs)
+        try:
+            response = self.llm.invoke(messages, **kwargs)
+        except Exception as exc:
+            logger.warning("Generator request failed (%s)", type(exc).__name__)
+            raise
+        metadata = getattr(response, "response_metadata", None)
+        if isinstance(metadata, dict) and metadata.get("stop_reason") == "max_tokens":
+            logger.warning("Generator reached max_tokens")
+            raise ValueError("Model output reached its token limit.")
         return _response_content_to_text(getattr(response, "content", response)).strip()
 
     def generate(self, query: str, chunks: list[dict]) -> dict:
@@ -221,6 +286,13 @@ class LegalAnswerGenerator:
         if refused:
             answer, sources, issues = REFUSAL_PHRASE, [], []
         else:
+            # A valid citation in an earlier sentence cannot certify an unfinished
+            # sentence at the end of the answer, even if the provider sent end_turn.
+            if self.provider == "anthropic" and _SOURCE_CITATION_RE.search(answer):
+                tail = answer.rsplit("]", 1)[-1].strip()
+                if re.match(r"[.!?]\s+\w", tail) and tail[-1].isalpha():
+                    logger.warning("Generator returned an unfinished sentence after a citation")
+                    raise ValueError("Incomplete sentence after the last citation.")
             answer = self._canonicalize_web_citations(answer, chunks)
             sources, issues = self._resolve_citations(answer, chunks)
         return {

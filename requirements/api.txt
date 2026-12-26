@@ -1,0 +1,8 @@
+# Includes the runtime; no separate runtime installation is needed.
+-r runtime.txt
+anthropic>=1.17,<2
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+SQLAlchemy>=2.0,<2.1
+alembic>=1.17.1,<2
+psycopg[binary]>=3.2,<4

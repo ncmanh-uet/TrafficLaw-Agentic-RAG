@@ -173,6 +173,22 @@ class GeneratorResponseContentTests(unittest.TestCase):
             {"disable": True},
         )
 
+    def test_claude_does_not_accept_a_partial_answer_with_a_valid_citation(self):
+        generator = object.__new__(LegalAnswerGenerator)
+        generator.provider = "anthropic"
+        generator.model_name = "stub"
+        generator.llm = Mock()
+        for reason, text in (
+            ("max_tokens", "Thông tin [S1]."),
+            ("end_turn", "Thông tin [S1] [Điều 57]. Người muốn thi và được cấp"),
+        ):
+            with self.subTest(reason=reason):
+                generator.llm.invoke.return_value = SimpleNamespace(
+                    content=text, response_metadata={"stop_reason": reason}
+                )
+                with self.assertRaises(ValueError):
+                    generator.generate("Câu hỏi", [internal_chunk()])
+
     def test_generate_reports_missing_citations_without_a_repair_call(self):
         generator = object.__new__(LegalAnswerGenerator)
         generator.provider = "google"

@@ -22,6 +22,7 @@ class AnthropicProviderTests(unittest.TestCase):
             body = json.loads(request.content)
             requests.append(body)
             self.assertEqual(body["max_tokens"], 2048)
+            self.assertEqual(body["thinking"], {"type": "disabled"})
             self.assertNotIn("temperature", body)
             self.assertNotIn("reasoning_effort", body)
             self.assertNotIn("automatic_function_calling", body)
@@ -43,12 +44,12 @@ class AnthropicProviderTests(unittest.TestCase):
                 "os.environ", {"ANTHROPIC_API_KEY": "offline-test"}
             ):
                 generator = LegalAnswerGenerator(
-                    provider="anthropic", model="claude-test", max_tokens=2048,
+                    provider="anthropic", model="claude-haiku-5-5", max_tokens=2048,
                     reasoning_effort="low",
                 )
                 result = generator.generate("Question?", [internal_chunk()])
         self.assertTrue(result["citation_valid"])
-        self.assertEqual(result["model"], "anthropic/claude-test")
+        self.assertEqual(result["model"], "anthropic/claude-haiku-5-5")
         self.assertEqual(len(requests), 1)
 
     def test_missing_credentials_and_model_fail_early(self):

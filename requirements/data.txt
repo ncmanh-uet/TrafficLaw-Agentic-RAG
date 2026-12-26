@@ -1,0 +1,8 @@
+-r runtime.txt
+# PDF ingestion, indexing utilities and previously listed optional DB adapters.
+# Kept out of the chatbot API image; included by the root requirements.txt.
+pdfplumber
+tqdm
+pyyaml
+langchain-qdrant==1.1.0
+pgvector>=0.3.0

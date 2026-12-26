@@ -1,41 +1,4 @@
-# Generative AI and Agent
-langchain-google-genai
-langchain-openai
-langchain-anthropic==1.7.2
-openai>=3.16.0,<4
-langgraph>=1.2.14,<1.3.0
-tavily-python>=0.8.5,<0.9.0
-
-# Processing & Data
-pdfplumber
-tqdm
-
-# Core Utilities
-pyyaml
-python-dotenv==1.1.0
-psutil
-
-
-# QDRANT
-
-qdrant-client>=1.17.0,<1.20.0
-langchain-qdrant==1.1.0
-rank-bm25==0.2.2
-pgvector>=0.3.0
-
-
-# NLP
-
-sentence-transformers==4.1.0
-
-# Agent evaluation (same venv; compatible with the current runtime)
-tiktoken>=0.11.0,<1.0.0
-ragas==0.3.1
-langchain==1.4.3
-langchain-core==1.6.3
-langchain-community==0.4.1
-datasets==2.14.4
-pyarrow==20.0.0
-google-genai==2.24.0
-
-# Web + API
+# Full local-development environment; keep the original installation command.
+-r requirements/api.txt
+-r requirements/evaluation.txt
+-r requirements/data.txt
