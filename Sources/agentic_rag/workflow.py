@@ -16,6 +16,7 @@ from .evidence import (
     normalize_internal_chunk,
     normalize_web_result,
 )
+from Sources.progress import ExecutionStopped, check_stop, notify
 from .planner import DeterministicPlanner
 from .state import Action, AgentState, Evidence, StopReason, TraceEvent
 
@@ -76,6 +77,7 @@ def build_agentic_rag_graph(
     controller = planner or DeterministicPlanner()
 
     def initialize(state: AgentState) -> dict[str, Any]:
+        check_stop()
         started = time.perf_counter()
         query = str(state.get("query", "")).strip()
         if not query:
@@ -115,6 +117,7 @@ def build_agentic_rag_graph(
         return initialized
 
     def plan(state: AgentState) -> dict[str, Any]:
+        check_stop()
         started = time.perf_counter()
         iteration = state.get("iteration", 0) + 1
         decision = controller.decide(
@@ -142,6 +145,7 @@ def build_agentic_rag_graph(
         return updates
 
     def retrieve(state: AgentState) -> dict[str, Any]:
+        notify("retrieving")
         started = time.perf_counter()
         errors = list(state.get("errors", []))
         raw_chunks: list[dict[str, Any]] = []
@@ -152,6 +156,7 @@ def build_agentic_rag_graph(
         error_text = ""
         try:
             chunks = retriever.get_relevant_chunks(state["query"], top_k=cfg.retrieval_top_k)
+            check_stop()
             retrieval_calls += 1
             first_pass: list[Evidence] = []
             for chunk in chunks or []:
@@ -166,7 +171,10 @@ def build_agentic_rag_graph(
                 if callable(expand_query):
                     query_expansion_calls += 1
                     try:
+                        check_stop()
                         expanded_query = expand_query(state["query"])
+                    except ExecutionStopped:
+                        raise
                     except Exception as exc:
                         errors.append({
                             "node": "query_expansion",
@@ -175,6 +183,7 @@ def build_agentic_rag_graph(
                 second_query = expanded_query or build_feedback_query(state["query"], first_pass)
                 if second_query:
                     retrieval_queries.append(second_query)
+                    check_stop()
                     feedback_chunks = retriever.get_relevant_chunks(
                         second_query, top_k=cfg.retrieval_top_k
                     )
@@ -183,6 +192,8 @@ def build_agentic_rag_graph(
                         raw, normalized = normalize_internal_chunk(chunk)
                         raw_chunks.append(raw)
                         additions.append(normalized)
+        except ExecutionStopped:
+            raise
         except Exception as exc:  # the planner decides whether web can recover
             error_text = _safe_error(exc)
             errors.append({"node": "retrieve", "message": error_text})
@@ -217,6 +228,7 @@ def build_agentic_rag_graph(
         return updates
 
     def web_search_node(state: AgentState) -> dict[str, Any]:
+        notify("searching_web")
         started = time.perf_counter()
         query = _search_query(state)
         errors = list(state.get("errors", []))
@@ -261,6 +273,7 @@ def build_agentic_rag_graph(
         return updates
 
     def verify_evidence(state: AgentState) -> dict[str, Any]:
+        notify("verifying")
         started = time.perf_counter()
         result = evidence_verifier.verify(state["query"], state.get("evidence", []))
         issues = list(result.issues)
@@ -292,6 +305,7 @@ def build_agentic_rag_graph(
         return updates
 
     def generate(state: AgentState) -> dict[str, Any]:
+        notify("generating")
         started = time.perf_counter()
         errors = list(state.get("errors", []))
         draft: dict[str, Any] | str | None = None
@@ -358,6 +372,7 @@ def build_agentic_rag_graph(
         return updates
 
     def finalize(state: AgentState) -> dict[str, Any]:
+        check_stop()
         started = time.perf_counter()
         draft = state.get("answer_draft")
         reason = state.get("stop_reason") or StopReason.INSUFFICIENT_EVIDENCE.value

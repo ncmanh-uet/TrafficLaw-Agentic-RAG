@@ -387,6 +387,45 @@ class AgenticRAGTests(unittest.TestCase):
         )
         self.assertLess(len(selected), len(noise) + 1)
 
+    def test_stop_during_retrieval_skips_query_expansion(self):
+        from threading import Event
+        from Sources.progress import stop_signal, ExecutionStopped
+        signal = Event()
+        retriever = FakeRetriever([relevant_chunk()])
+        original = retriever.get_relevant_chunks
+
+        def stop_after_read(*args, **kwargs):
+            result = original(*args, **kwargs)
+            signal.set()
+            return result
+
+        retriever.get_relevant_chunks = stop_after_read
+        generator = ExpandingFakeGenerator()
+        token = stop_signal.set(signal)
+        try:
+            with self.assertRaises(ExecutionStopped):
+                AgenticRAG(retriever, generator).invoke("Ô tô vượt đèn đỏ bị phạt?")
+        finally:
+            stop_signal.reset(token)
+        self.assertEqual(retriever.calls, 1)
+        self.assertEqual(generator.expansion_calls, 0)
+        self.assertEqual(generator.calls, 0)
+
+    def test_progress_reports_recovery_without_drafts(self):
+        from Sources.progress import progress_callback
+        stages = []
+        token = progress_callback.set(stages.append)
+        try:
+            result = AgenticRAG(FakeRetriever([relevant_chunk()]), RefusingThenAnswerGenerator(),
+                                FakeWebSearch([official_web_result()])).invoke("Ô tô vượt đèn đỏ bị phạt?")
+        finally:
+            progress_callback.reset(token)
+        self.assertEqual(result["stop_reason"], StopReason.SUCCESS.value)
+        self.assertEqual(stages.count("generating"), 2)
+        self.assertIn("searching_web", stages)
+        self.assertGreaterEqual(stages.count("verifying"), 2)
+        self.assertEqual(stages[0], "retrieving")
+
     def test_generator_refusal_triggers_bounded_web_recovery(self):
         generator = RefusingThenAnswerGenerator()
         web = FakeWebSearch([official_web_result()])
