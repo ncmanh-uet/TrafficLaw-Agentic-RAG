@@ -2,6 +2,34 @@
 
 Traffic Law Agentic RAG answers Vietnamese traffic-law questions with citations to legal documents and, when the local corpus is insufficient, web sources, prioritizing official domains. It combines hybrid search over a Vietnamese legal corpus with a bounded LangGraph workflow that checks the evidence before generating an answer or explaining that it lacks sufficient evidence.
 
+## Web chatbot
+
+TrafficRAG runs locally with a React and TypeScript frontend, a FastAPI backend, and PostgreSQL conversation history. Ask a question in Vietnamese, follow retrieval and generation progress through Server-Sent Events (SSE), and select a citation to inspect its source. You can reopen a conversation, ask follow-up questions, stop a run, retry a failed or cancelled run, and copy an answer with its sources.
+
+[Run the web chatbot locally](#5-run-the-web-chatbot) · [Open the chat home screen](assets/screenshots/chat-home.png)
+
+### Example conversation
+
+**Xe máy đi vào đường cấm thì xử lý thế nào?**
+
+The chatbot distinguishes a restricted road from an expressway. Select **S1** to inspect the cited provision. The [full answer](assets/screenshots/restricted-road.png) also shows where the agent found insufficient evidence to determine a license-point deduction.
+
+![TrafficRAG desktop conversation about motorcycles entering a restricted road](assets/screenshots/restricted-road-original.png)
+
+### Live checks
+
+Two additional questions sent through the web interface with Claude Haiku 5.5 both returned answers. After reopening each conversation, I checked the first citation against the saved source metadata. These examples illustrate the interface and source lookup. See [benchmark results](#benchmark-results) for the separate quality evaluation.
+
+| Question | What to look for |
+| --- | --- |
+| Người lái xe máy có được dùng điện thoại khi đang chạy xe không? | [Desktop answer](assets/screenshots/phone.png) with three distinct sources and a copy button. |
+| Người ngồi sau xe máy có bắt buộc đội mũ bảo hiểm không? | [Mobile answer](assets/screenshots/helmet.png) with four distinct sources. **S4** opens the document title, article, clause and document number. |
+
+<p align="center">
+  <img src="assets/screenshots/helmet.png" alt="Mobile answer about helmet use for motorcycle passengers" width="320">
+  <img src="assets/screenshots/mobile-source.png" alt="Source S4 showing Article 33, Clause 2 of Law 36/2024/QH15" width="320">
+</p>
+
 ## How it works
 
 1. **Ingest and index.** Parse and clean legal PDFs, then split them along the Vietnamese legal hierarchy (Điều, Khoản, Điểm). Store chunk text and legal metadata in JSONL and index multilingual E5 embeddings in Qdrant.
@@ -67,7 +95,7 @@ QDRANT_COLLECTION=Traffic_Law_Hybrid
 QDRANT_TIMEOUT=120
 VECTOR_SIZE=768
 GENERATOR_PROVIDER=anthropic
-GENERATOR_MODEL=your_claude_model_id
+GENERATOR_MODEL=claude-haiku-5-5
 ANTHROPIC_API_KEY=your_anthropic_key
 TAVILY_API_KEY=your_tavily_key
 ```
@@ -90,13 +118,38 @@ The recency and coverage of the answer depend on the source documents you index.
 ### 4. Ask a question
 
 ```bash
-python -m Sources.agentic_rag.example "Ô tô vượt đèn đỏ bị phạt bao nhiêu?"
+python -m Sources.agentic_rag.example --env-file .env "Ô tô vượt đèn đỏ bị phạt bao nhiêu?"
 ```
 
 The CLI returns JSON with the answer, resolved sources, citation status, and execution metrics. Add `--debug` to inspect the evidence and execution trace. [Workflow configuration and CLI options](Sources/agentic_rag/README.md)
 
+### 5. Run the web chatbot
+
+Complete steps 1–3, install Node.js 24 with npm, and set `DATABASE_URL` in the root `.env` to a PostgreSQL connection string using `postgresql+psycopg`. See [the environment template](.env.example) for the format. Keep credentials on the backend.
+
+From the repository root, apply the migrations and start FastAPI in the first terminal:
+
+```bash
+python -m Sources.infrastructure.database.migrate upgrade --env-file .env
+python -m Sources.api --env-file .env
+```
+
+Wait for [API readiness](http://127.0.0.1:8000/api/v1/health/ready). In a second terminal, run:
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
+
+Open [http://localhost:5173](http://localhost:5173). The frontend connects to `http://127.0.0.1:8000` by default. For a different API origin, set `VITE_API_BASE_URL` in `frontend/.env.local` and update the backend CORS allowlist. Sending a question can consume model credits.
+
+The local demo uses one shared development identity. Keep it local until authentication and usage limits are in place.
+
 ## Repository guide
 
+- [`frontend/`](frontend) — React chat interface, Markdown answers and source panels.
+- [`Sources/api/`](Sources/api) and [`Sources/application/`](Sources/application) — HTTP endpoints, SSE, conversation context and run execution.
+- [`Sources/infrastructure/database/`](Sources/infrastructure/database) — PostgreSQL repositories and migrations.
 - [`Sources/ingestion/`](Sources/ingestion) — legal PDF cleaning and hierarchical chunking.
 - [`Sources/indexing/`](Sources/indexing) — Qdrant collection setup and document indexing.
 - [`Sources/rag_core/`](Sources/rag_core) — hybrid retrieval, reranking, and source-grounded generation.
@@ -110,3 +163,44 @@ python -m unittest test.test_agentic_rag
 ```
 
 The evaluation runners require a configured corpus and model credentials to reproduce the model-based comparisons. Use the saved retrieval results to inspect the reported recall and latency without calling external services.
+
+## Application foundation
+
+Install `requirements/api.txt` for the API/runtime environment, or the root
+`requirements.txt` for the full development environment (API, evaluation and
+data utilities). Nested requirements include the shared runtime automatically.
+
+`Sources.api` and `Sources.application` define the new application boundaries.
+The configuration check does not start a server or call the agent:
+
+```powershell
+.\venv\Scripts\python.exe -m Sources.application --env-file .env
+```
+
+See [local setup and environment configuration](docs/development/P1-01-local-setup.md).
+`.env.example` contains public defaults and empty credential fields; keep `.env`
+private and ignored.
+
+The local FastAPI app runs in one process and loads the agent at startup. See [local API and limitations](docs/development/P1-03-local-api.md).
+See [SSE execution and replay](docs/development/P3-02-streams.md). Authentication is scheduled for P5-01.
+The [cleanup registry](docs/architecture/temporary-components.md) tracks temporary components.
+
+P2-01 adds the PostgreSQL schema and Alembic migration CLI. P2-02 uses the [PostgreSQL history API](docs/development/P2-02-history.md). See
+[database setup, verification and rollback policy](docs/development/P2-01-database-migrations.md).
+
+Health endpoints are available at `/api/v1/health/live` and
+`/api/v1/health/ready`. Readiness uses cached PostgreSQL, embedding and Qdrant checks;
+missing optional web configuration is degraded, not a liveness failure. It does
+not validate model credit or spend search quota. See [health policy and offline
+localhost smoke test](docs/development/P1-04-health-readiness.md).
+
+See [execution slots and recovery](docs/development/P2-03-execution.md) for dispatch, leases and shutdown.
+
+The chatbot CLI now uses the shared factory/service with Anthropic and
+`claude-haiku-5-5` defaults. Provider/model/token flags are reserved for benchmark
+commands. See [agent service and resource lifetime](docs/development/P1-02-agent-service.md).
+
+See [the retriever/reranker benchmark report](reports/benchmark/retriever_benchmark.md)
+for Recall@10 and latency trade-offs, and [the baseline-versus-agent benchmark
+report](reports/benchmark/agent_benchmark.md) for answer quality, coverage,
+latency, and score review details. Both reports are written in Vietnamese.
