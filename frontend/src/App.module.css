@@ -1,0 +1,90 @@
+* { box-sizing: border-box }
+:global(body) { margin: 0; font-family: 'Be Vietnam Pro', sans-serif; color: #173b3a; background: #fcfcf9 }
+button, textarea, a { font: inherit; color: inherit }
+button, a { cursor: pointer; border: 0; background: none; text-decoration: none }
+button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px solid #419f96; outline-offset: 3px }
+.shell { display: flex; height: 100dvh }
+.sidebar { display: flex; flex-direction: column; width: 280px; flex-shrink: 0; background: #f0f4ef; border-right: 1px solid #dfe6df; padding: 28px 20px }
+.brand, .newChat, header, .suggestions button { display: flex; align-items: center; gap: 12px }
+.brand { font-size: 21px; font-weight: 700; letter-spacing: -.7px; padding: 0 8px }
+.brand svg, .suggestions svg, .emblem { color: #08796e }
+.newChat { margin-top: 36px; background: #08796e; color: white; border-radius: 12px; padding: 14px 16px; font-weight: 600; font-size: 14px }
+.newChat:hover { background: #07685f }
+.sidebar h2 { margin: 36px 8px 16px; font-size: 13px; color: #526864; font-weight: 600 }
+
+.mobile, .overlay { display: none }
+main { flex: 1; min-width: 0; display: flex; flex-direction: column }
+header { min-height: 72px; padding: 0 32px; font-size: 15px; font-weight: 600; border-bottom: 1px solid #e6eae4 }
+.workspace { width: min(100% - 48px, 800px); margin: auto; flex: 1; display: flex; flex-direction: column; justify-content: center }
+.content { flex: 1; display: grid; place-items: center; padding: 48px 0 }
+.welcome, .problem { text-align: center; overflow-wrap: anywhere }
+.emblem { width: 64px; height: 64px; border-radius: 20px; background: #e1f1e9; display: grid; place-items: center; margin: auto }
+h1 { font-size: clamp(23px, 3vw, 34px); line-height: 1.35; letter-spacing: -.9px; margin: 22px 0 10px }
+.welcome p, .problem p { font-size: 15px; color: #546964; line-height: 1.65; margin: 0 }
+.suggestions { max-width: 500px; margin: 32px auto 0; display: grid; gap: 10px }
+.suggestions button { border: 1px solid #dce5dd; background: white; padding: 15px 18px; text-align: left; border-radius: 13px; font-size: 14px; line-height: 1.55 }
+.suggestions button:hover { background: #eef7f3; border-color: #93c5b8 }
+.suggestions svg { flex-shrink: 0 }
+.suggestions svg:last-child { margin-left: auto }
+.composer { display: flex; align-items: flex-end; border: 1px solid #cddbd4; background: white; padding: 14px; border-radius: 20px; box-shadow: 0 5px 20px #0a3e3510 }
+.composer:focus-within { border-color: #08796e }
+.composer textarea { flex: 1; min-width: 0; font-size: 15px; line-height: 1.6; border: 0; resize: none; max-height: calc(9.6em + 10px); overflow-y: auto; padding: 5px 10px; outline: none }
+.composer button { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 14px; background: #08796e; color: white; cursor: pointer }
+.note { text-align: center; color: #5e716b; font-size: 12px; line-height: 1.6; margin: 14px 0 22px }
+.problem a, .problem button { display: block; color: #08796e; font-weight: 600; margin: 20px auto }
+.requestId { font-size: 12px; overflow-wrap: anywhere; max-width: 100% }
+.loading { text-align: center }
+@media (max-width: 767px) {
+  .sidebar { display: none; position: fixed; inset: 0 auto 0 0; z-index: 2; width: min(85vw, 300px) }
+  .sidebar[data-open=true] { display: flex }
+  .overlay { display: block; position: fixed; inset: 0; background: #122b295e; z-index: 1 }
+  .mobile { display: grid; place-items: center; padding: 8px }
+  .brand .mobile { margin-left: auto }
+  header { min-height: 60px; padding: 0 12px; font-size: 14px; gap: 6px }
+  .workspace { width: calc(100% - 32px) }
+  .content { padding: 28px 0 }
+  .suggestions { margin-top: 22px }
+  .suggestions button { padding: 12px; font-size: 13px }
+  .composer textarea { font-size: 16px }
+  .note { margin-bottom: max(14px, env(safe-area-inset-bottom)) }
+}
+
+
+.workspace, .list, .messages, .history { min-height: 0 }
+.content, .problem { overflow: auto }
+.list, .messages { overflow-y: auto; overscroll-behavior: contain }
+.list { font-size: 13px; padding: 4px }
+.list p { line-height: 1.6; color: #546964 }
+.row, .row form, .actions button, .jump { display: flex; align-items: center }
+.row { flex-wrap: wrap; border-radius: 10px; margin-bottom: 4px }
+.row:hover, .row:has([aria-current=page]) { background: #deeae4 }
+.row a { flex: 1; padding: 12px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.row button { padding: 10px 8px }
+.row form { width: 100%; flex-wrap: wrap }
+.row input { width: 100%; padding: 9px; font: inherit; color: inherit; border: 1px solid #08796e; border-radius: 8px }
+.actions { width: 100%; background: white; border-radius: 10px; padding: 4px }
+.actions button { width: 100%; gap: 8px }
+.actions button:hover { background: #f0f4ef }
+.actions button:last-child, .list [role=alert] { color: #a13030 }
+.list dialog { width: min(420px, 90vw); border: 0; border-radius: 18px; padding: 24px; color: inherit; overflow-wrap: anywhere }
+.list dialog::backdrop { background: #122b296e }
+.list dialog h3 { margin-top: 0 }
+.list dialog button { padding: 12px; border-radius: 10px }
+.list dialog button:last-child { background: #a13030; color: white }
+.history { display: flex; flex: 1; flex-direction: column; position: relative }
+.history h1 { margin: 18px 0; font-size: 19px; overflow-wrap: anywhere }
+.messages { flex: 1; overflow-anchor: none; padding: 0 6px 20px; line-height: 1.7; font-size: 15px }
+.messages article { margin: 0 0 22px; overflow-wrap: anywhere; white-space: pre-wrap }
+.messages article[data-role=user] { max-width: 85%; width: fit-content; margin-left: auto; background: #e4efe8; padding: 12px 18px; border-radius: 18px }
+.messages strong { display: block; font-size: 13px; margin-bottom: 5px }
+.messages button, .list > button, .jump { display: block; color: #08796e; margin: 8px auto; padding: 10px; font-size: 13px }
+.jump { position: absolute; bottom: 8px; align-self: center; display: flex; gap: 6px; border-radius: 24px; background: white; box-shadow: 0 2px 12px #122b2930 }
+
+.composer button:disabled { background: #e0ece6; color: #58766e; cursor: default }
+.notice { padding: 8px; font-size: 13px; text-align: center; overflow-wrap: anywhere }
+.notice[role=alert] { color: #a13030 }
+.notice button, a.notice, .messages article button { color: #08796e; font-weight: 600; text-decoration: underline }
+.messages article button { margin: 4px 0; padding: 6px 0 }
+.messages article button:disabled { color: #546964; cursor: default }
+.answerLabel { display: block; font-size: 13px; color: #526864; margin-bottom: 6px }
+.content > div { max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap }

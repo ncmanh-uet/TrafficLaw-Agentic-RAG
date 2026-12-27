@@ -1,0 +1,55 @@
+.answer { white-space: normal; min-width: 0; overflow-wrap: anywhere }
+.body { line-height: 1.75 }
+.body p, .body ul, .body ol, .body blockquote, .body pre, .table { margin: 0 0 14px }
+.body > :last-child { margin-bottom: 0 }
+.body h1, .body h2, .body h3, .body h4, .body h5, .body h6 {
+  font-size: 16px; line-height: 1.5; margin: 22px 0 10px; font-weight: 700; letter-spacing: normal;
+}
+.body > :first-child { margin-top: 0 }
+.body strong { display: inline; font-size: inherit; margin: 0; font-weight: 700 }
+.body ul, .body ol { padding-left: 24px }
+.body li + li { margin-top: 5px }
+.body li > p { margin-bottom: 6px }
+.body blockquote { border-left: 3px solid #9abeb4; padding-left: 14px; color: #425e57 }
+.body code { background: #edf2ee; border-radius: 4px; padding: 2px 4px }
+.body pre { overflow-x: auto; padding: 12px; background: #edf2ee; border-radius: 10px }
+.body a, .panel a { color: #086b60; text-decoration: underline; text-underline-offset: 3px }
+.table { max-width: 100%; overflow-x: auto; border: 1px solid #dae5de; border-radius: 10px }
+.table table { width: 100%; border-collapse: collapse; font-size: 14px }
+.table th, .table td { padding: 10px 14px; text-align: left; min-width: 130px; border-bottom: 1px solid #dae5de }
+.table th { background: #e8f0eb }
+.table tr:last-child td { border-bottom: 0 }
+.body button.citation {
+  display: inline-block; max-width: 100%; vertical-align: baseline; padding: 2px 7px; margin: 1px 3px;
+  background: #e3f1eb; color: #086b60; font-size: 12px; line-height: 1.65; font-weight: 600;
+  border-radius: 7px; text-decoration: none; overflow-wrap: anywhere;
+}
+.body button.citation:hover { background: #c9e4da }
+.tools { margin-top: 10px }
+.tools button, .panelHeader button { display: inline-flex; align-items: center; gap: 7px; padding: 7px;
+  font-size: 13px; color: #526864; text-decoration: none; font-weight: 500 }
+.tools button:hover { color: #08796e }
+.panel {
+  position: fixed; inset: 0 0 0 auto; margin: 0; width: min(420px, 100%); height: 100dvh;
+  max-height: 100dvh; max-width: 100%; border: none; padding: 0; color: #173b3a; background: #fcfcf9;
+  overflow-y: auto; overscroll-behavior: contain; animation: enter .16s ease-out;
+}
+.panel::backdrop { background: #122b295e }
+.panel > div { padding: 24px }
+.panelHeader { display: flex; align-items: center; justify-content: space-between }
+.panelHeader h2 { font-size: 18px; margin: 0 }
+.panel h3 { font-size: 16px; line-height: 1.6; margin: 24px 0 16px }
+.panel dl { margin: 20px 0 }
+.panel dt { color: #526864; font-size: 13px }
+.panel dd { margin: 0 0 16px }
+.panel a { display: flex; align-items: flex-start; gap: 8px; font-size: 14px }
+.panel a svg { flex-shrink: 0; margin-top: 4px }
+@keyframes enter { from { transform: translateX(100%) } }
+@media (max-width: 767px) {
+  .panel { inset: auto 0 0; width: 100%; height: auto; max-height: 82dvh; border-radius: 20px 20px 0 0;
+    animation-name: rise }
+  .panel > div { padding: 20px 18px max(24px, env(safe-area-inset-bottom)) }
+  .body button.citation { padding: 4px 8px }
+  @keyframes rise { from { transform: translateY(100%) } }
+}
+@media (prefers-reduced-motion: reduce) { .panel { animation: none } }
